@@ -1,0 +1,16 @@
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+  errors:
+    # The installed Flutter SDK deprecates its own Material entry point, while
+    # no replacement package ships with the SDK. This app stays on Flutter's
+    # standard Material library.
+    deprecated_member_use: ignore
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    avoid_print: true
+    prefer_const_constructors: false
+    curly_braces_in_flow_control_structures: false
