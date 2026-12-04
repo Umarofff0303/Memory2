@@ -3,7 +3,8 @@
     <application
         android:label="Quizlet"
         android:name="${applicationName}"
-        android:icon="@drawable/ic_study_logo">
+        android:icon="@drawable/ic_study_logo"
+        android:allowBackup="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"

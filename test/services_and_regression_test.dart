@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:study_space/models/study_models.dart';
 import 'package:study_space/screens/ai_chat_screen.dart';
 import 'package:study_space/screens/set_editor_screen.dart';
+import 'package:study_space/screens/settings_screen.dart';
 import 'package:study_space/screens/study_screen.dart';
 import 'package:study_space/services/gemini_api_service.dart';
 import 'package:study_space/services/gemini_key_storage.dart';
@@ -320,6 +321,142 @@ void main() {
     await tester.tap(find.text('Check answer'));
     await tester.pumpAndSettle();
     expect(find.text('Correct'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    store.dispose();
+  });
+
+  test('normalizeApiKey & GeminiApiService model fallback, thought filter, and blockReason',
+      () async {
+    expect(normalizeApiKey('  "AIza-test\n123"  '), 'AIza-test123');
+    expect(normalizeApiKey(" ' ' "), '');
+
+    final storage = MemoryGeminiKeyStorage();
+    await storage.write(' “AIza-saved\nkey” ');
+    expect(await storage.read(), 'AIza-savedkey');
+
+    final hitUrls = <String>[];
+    String? sentHeaderKey;
+    final api = GeminiApiService(
+      clientFactory: () => MockClient((request) async {
+        hitUrls.add(request.url.toString());
+        sentHeaderKey = request.headers['x-goog-api-key'];
+        if (hitUrls.length == 1) {
+          return http.Response(
+            '{"error":{"message":"models/gemini-3.5-flash-lite is not found"}}',
+            404,
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, Object>{
+            'candidates': <Map<String, Object>>[
+              <String, Object>{
+                'finishReason': 'STOP',
+                'content': <String, Object>{
+                  'parts': <Map<String, Object>>[
+                    <String, Object>{
+                      'thought': true,
+                      'text': 'internal reasoning should stay hidden',
+                    },
+                    <String, Object>{'text': 'Salom, tayyorman!'},
+                  ],
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+
+    final reply = await api.memorySentence(
+      apiKey: ' "AIza-pasted\nkey" ',
+      words: 'apple',
+      controller: GeminiRequestController(),
+    );
+    expect(reply, 'Salom, tayyorman!');
+    expect(sentHeaderKey, 'AIza-pastedkey');
+    expect(hitUrls.length, 2);
+    expect(hitUrls.first, contains('gemini-3.5-flash-lite'));
+    expect(hitUrls.last, contains('gemini-3.8-flash'));
+    expect(api.activeModel, 'gemini-3.8-flash');
+
+    // Empty / quote-only API key fails before making network requests.
+    var networkCalls = 0;
+    final blockedApi = GeminiApiService(
+      clientFactory: () => MockClient((_) async {
+        networkCalls++;
+        return http.Response(
+          jsonEncode(<String, Object>{
+            'promptFeedback': <String, String>{'blockReason': 'SAFETY'},
+          }),
+          200,
+        );
+      }),
+    );
+    await expectLater(
+      () => blockedApi.testApiKey(' "" '),
+      throwsA(
+        isA<GeminiApiException>()
+            .having((e) => e.message, 'message', contains('Settings')),
+      ),
+    );
+    expect(networkCalls, 0);
+
+    await expectLater(
+      () => blockedApi.testApiKey('valid-key'),
+      throwsA(
+        isA<GeminiApiException>()
+            .having((e) => e.message, 'message', contains('SAFETY')),
+      ),
+    );
+  });
+
+  testWidgets('SettingsScreen Test key verifies and stores normalized key',
+      (WidgetTester tester) async {
+    final repo = _DelayedProgressRepo()..blockFirstSave = false;
+    final store = StudyStore(repo);
+    await store.initialize();
+
+    String? receivedKey;
+    final api = GeminiApiService(
+      clientFactory: () => MockClient((request) async {
+        receivedKey = request.headers['x-goog-api-key'];
+        return http.Response(
+          jsonEncode(<String, Object>{
+            'candidates': <Map<String, Object>>[
+              <String, Object>{
+                'content': <String, Object>{
+                  'parts': <Map<String, String>>[
+                    <String, String>{'text': 'OK'},
+                  ],
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      StudyStoreProvider(
+        store: store,
+        child: MaterialApp(
+          theme: buildAppTheme(),
+          home: SettingsScreen(apiService: api),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '  "AIzaVerified99"  ');
+    await tester.tap(find.text('Test key'));
+    await tester.pumpAndSettle();
+
+    expect(receivedKey, 'AIzaVerified99');
+    expect(store.geminiApiKey, 'AIzaVerified99');
+    expect(find.textContaining('Kalit ishlayapti'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     store.dispose();

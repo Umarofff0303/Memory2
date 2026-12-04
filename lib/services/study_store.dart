@@ -174,8 +174,10 @@ class StudyStore extends ChangeNotifier {
   }
 
   Future<void> setGeminiApiKey(String? value) async {
-    await _keyStorage.write(value);
-    geminiApiKey = value?.trim().isEmpty == true ? null : value?.trim();
+    final normalized = normalizeApiKey(value);
+    final sanitized = normalized.isEmpty ? null : normalized;
+    await _keyStorage.write(sanitized);
+    geminiApiKey = sanitized;
     keyStorageError = null;
     notifyListeners();
   }
